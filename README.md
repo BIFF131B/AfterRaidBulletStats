@@ -28,18 +28,6 @@ Extract the zip into your SPT folder so the DLL ends up at `BepInEx/plugins/Afte
 
 
 
-\## Config
-
-`BepInEx/config/` (created after first launch): button side, offset and size.
-
-
-
-\## Build from source
-
-`dotnet build -c Release -p:GameDir=C:\\path\\to\\your\\SPT`
-
-
-
 \## License
 
 MIT
