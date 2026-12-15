@@ -1,7 +1,0 @@
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\obj\Release\net472\AfterRaidBulletStats.csproj.AssemblyReference.cache
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\obj\Release\net472\AfterRaidBulletStats.GeneratedMSBuildEditorConfig.editorconfig
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\obj\Release\net472\AfterRaidBulletStats.csproj.CoreCompileInputs.cache
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\bin\Release\net472\AfterRaidBulletStats.dll
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\bin\Release\net472\AfterRaidBulletStats.pdb
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\obj\Release\net472\AfterRaidBulletStats.dll
-C:\Users\BIFF\Desktop\AfterRaidBulletStats\obj\Release\net472\AfterRaidBulletStats.pdb
