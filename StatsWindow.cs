@@ -15,6 +15,9 @@ namespace ARBS
         bool showList;
         Vector2 scroll;
         Rect rect;
+        float appliedScale = -1f;
+
+        public bool IsOpen => selected != null || showList;
 
         public void Reset() { selected = null; showList = false; }
 
@@ -39,9 +42,19 @@ namespace ARBS
             scroll = Vector2.zero;
         }
 
+        /// How much to enlarge the window: the Scale setting, times screen height / 1080 when auto-scaling is on.
+        static float CurrentScale()
+        {
+            float s = Settings.UiScale.Value;
+            if (Settings.UiAutoScale.Value) s *= Screen.height / 1080f;
+            return Mathf.Clamp(s, 0.25f, 6f);
+        }
+
         void Recenter()
         {
-            rect = new Rect(Screen.width * 0.5f - Width * 0.5f, Screen.height * 0.5f - 230f, Width, 0f);
+            float s = CurrentScale();
+            float viewW = Screen.width / s, viewH = Screen.height / s;
+            rect = new Rect(viewW * 0.5f - Width * 0.5f, Mathf.Max(0f, viewH * 0.5f - 230f), Width, 0f);
             scroll = Vector2.zero;
         }
 
@@ -51,10 +64,28 @@ namespace ARBS
             if (selected == null && !listVisible) return;
 
             UiStyles.Ensure();
+
+            float scale = CurrentScale();
+            if (!Mathf.Approximately(scale, appliedScale))
+            {
+                appliedScale = scale;
+                Recenter();
+            }
+
+            var oldMatrix = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+
             if (selected != null)
                 rect = GUILayout.Window(WindowId, rect, DrawDetails, "", UiStyles.Window, GUILayout.Width(Width));
             else
                 rect = GUILayout.Window(WindowId, rect, DrawList, "", UiStyles.Window, GUILayout.Width(Width));
+
+            // keep the window on screen when it's dragged or the scale changes
+            float viewW = Screen.width / scale, viewH = Screen.height / scale;
+            rect.x = Mathf.Clamp(rect.x, 0f, Mathf.Max(0f, viewW - rect.width));
+            rect.y = Mathf.Clamp(rect.y, 0f, Mathf.Max(0f, viewH - rect.height));
+
+            GUI.matrix = oldMatrix;
         }
 
         // ----- list view -----

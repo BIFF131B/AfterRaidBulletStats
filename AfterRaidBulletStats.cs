@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace ARBS
 {
-    [BepInPlugin("BIFF.ARBS", "After Raid Bullet Stats", "1.0.0")]
+    [BepInPlugin("BIFF.ARBS", "After Raid Bullet Stats", "1.1.0")]
     public class ARBSPlugin : BaseUnityPlugin
     {
         internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ARBS");
@@ -39,6 +39,7 @@ namespace ARBS
             wasInRaid = inRaid;
 
             if (Input.GetKeyDown(KeyCode.F9)) window.ToggleList();
+            if (window.IsOpen) HandleScaleKeys();
 
             if (Time.unscaledTime >= nextScan)
             {
@@ -49,6 +50,25 @@ namespace ARBS
         }
 
         void OnGUI() => window.OnGUI();
+
+        // Ctrl + plus / minus resizes the window, Ctrl + 0 resets it. The new size is saved to the config.
+        static void HandleScaleKeys()
+        {
+            if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)) return;
+
+            float step = 0f;
+            if (Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.KeypadPlus)) step = 0.1f;
+            else if (Input.GetKeyDown(KeyCode.Minus) || Input.GetKeyDown(KeyCode.KeypadMinus)) step = -0.1f;
+            else if (Input.GetKeyDown(KeyCode.Alpha0) || Input.GetKeyDown(KeyCode.Keypad0))
+            {
+                Settings.UiScale.Value = 1f;
+                return;
+            }
+            if (step == 0f) return;
+
+            // the config entry's range clamps this to 0.5 - 3
+            Settings.UiScale.Value = Mathf.Round((Settings.UiScale.Value + step) * 10f) / 10f;
+        }
 
         static bool InRaid()
         {
@@ -69,12 +89,19 @@ namespace ARBS
         public static ConfigEntry<string> ButtonSide;
         public static ConfigEntry<float> ButtonOffset, ButtonSize;
         public static ConfigEntry<bool> DebugLogging;
+        public static ConfigEntry<float> UiScale;
+        public static ConfigEntry<bool> UiAutoScale;
 
         public static void Bind(ConfigFile c)
         {
             ButtonSide = c.Bind("Button", "Side", "Right", "Which edge of each kill row the bullet button sits on: Right or Left");
             ButtonOffset = c.Bind("Button", "OffsetFromEdge", 24f, "How far in from that edge the button sits (pixels)");
             ButtonSize = c.Bind("Button", "Size", 26f, "Button size (pixels)");
+            UiScale = c.Bind("Window", "Scale", 1f, new ConfigDescription(
+                "Size of the stats window. 1 is normal, 1.5 is 50% bigger, 0.75 is smaller. Ctrl + plus/minus changes it in game, Ctrl + 0 resets it.",
+                new AcceptableValueRange<float>(0.5f, 3f)));
+            UiAutoScale = c.Bind("Window", "AutoScaleWithResolution", true,
+                "Grow the window with your screen resolution (1080p = 1x, 1440p = 1.33x, 4K = 2x), on top of Scale");
             DebugLogging = c.Bind("Debug", "LogDamageFields", false, "Log the fields of the game's damage struct on the first hit (for troubleshooting after game updates)");
         }
     }

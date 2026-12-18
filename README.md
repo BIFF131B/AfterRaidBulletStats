@@ -2,7 +2,7 @@
 
 
 
-An SPT client mod that shows what you hit each target with: body part, damage, ammo and caliber for every hit, with a bullet button on each kill in the post-raid kill list.
+An SPT client mod that shows what you hit each target with: body part, damage, and ammo for every hit, with a bullet button on each kill in the post-raid kill list.
 
 
 
@@ -12,7 +12,9 @@ An SPT client mod that shows what you hit each target with: body part, damage, a
 
 \- F9 opens a list of every target you hit in the raid, killed or not
 
-\- Per-hit body part, damage, ammo name and caliber
+\- Per-hit body part, damage, and ammo
+
+\- Scalable window: grows with your resolution, and Ctrl + plus/minus resizes it (Ctrl + 0 resets). Set `Window > Scale` in the config to keep a size
 
 
 
