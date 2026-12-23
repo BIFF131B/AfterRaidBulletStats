@@ -24,6 +24,7 @@ namespace ARBS
             Settings.Bind(Config);
 
             EnablePatch(new HitRecorder());
+            EnablePatch(new KillRecorder());
             EnablePatch(new KillListButtons());
 
             var behaviour = AddComponent<ARBSBehaviour>();
@@ -38,6 +39,7 @@ namespace ARBS
         }
     }
 
+    /// Runs every frame: raid start detection, hotkeys, and switching the window drawer on and off.
     public class ARBSBehaviour : MonoBehaviour
     {
         public ARBSBehaviour(IntPtr pointer) : base(pointer) { }
@@ -71,7 +73,6 @@ namespace ARBS
                     if (window.IsOpen) HandleScaleKeys();
                 }
 
-                // Unity calls OnGUI several times a frame on every enabled script, so only enable it while the window is open
                 bool wantDrawer = window.IsOpen;
                 if (Drawer != null && drawerOn != wantDrawer)
                 {
@@ -142,39 +143,55 @@ namespace ARBS
                 "Grow the window with your screen resolution (1080p = 1x, 1440p = 1.33x, 4K = 2x), on top of Scale");
         }
     }
-
-    // ---------- the damage hook ----------
-
+	
     class HitRecorder : ModulePatch
     {
         protected override MethodBase GetTargetMethod() =>
-            AccessTools.Method(typeof(Player), nameof(Player.ApplyDamageInfo));
+            AccessTools.Method(typeof(BaseStatisticsManager), nameof(BaseStatisticsManager.OnEnemyDamage));
 
-        // Runs after any player takes a hit, bots shooting bots included, so the cheap checks come first.
         [PatchPostfix]
-        static void Postfix(Player __instance, DamageInfo damageInfo, EBodyPart bodyPartType)
+        static void Postfix(DamageInfo damage, EBodyPart bodyPart, string playerProfileId)
         {
             try
             {
-                if (__instance == null || damageInfo == null || __instance.IsYourPlayer) return;
+                if (damage == null || string.IsNullOrEmpty(playerProfileId)) return;
 
-                var attacker = damageInfo.Player?.iPlayer;
-                if (attacker == null || !attacker.IsYourPlayer) return;
+                var target = RaidLog.Find(playerProfileId) ?? RaidLog.GetOrAdd(playerProfileId, LookUpName(playerProfileId));
 
-                var target = RaidLog.GetOrAdd(__instance.ProfileId, __instance.Profile?.Info?.Nickname);
-                if (target.Killed) return;                       // ignore hits on a corpse
-
-                string ammoId = damageInfo.SourceId;
+                string ammoId = damage.SourceId;
                 RaidLog.AddHit(target, new Hit
                 {
-                    Part = bodyPartType,
-                    Damage = damageInfo.Damage,
+                    Part = bodyPart,
+                    Damage = damage.Damage,
                     Ammo = AmmoInfo.Name(ammoId),
-                    Caliber = AmmoInfo.Caliber(ammoId, damageInfo.Weapon)
+                    Caliber = AmmoInfo.Caliber(ammoId, damage.Weapon)
                 });
+            }
+            catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); }
+        }
 
-                var health = __instance.HealthController;
-                if (health != null && !health.IsAlive) RaidLog.MarkKilled(target);
+        // only runs the first time you hit someone
+        static string LookUpName(string profileId)
+        {
+            if (!Singleton<GameWorld>.Instantiated) return null;
+            return Singleton<GameWorld>.Instance.GetAlivePlayerByProfileID(profileId)?.Profile?.Info?.Nickname;
+        }
+    }
+
+    class KillRecorder : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.Method(typeof(BaseStatisticsManager), nameof(BaseStatisticsManager.OnEnemyKill));
+
+        [PatchPostfix]
+        static void Postfix(string playerProfileId, string playerName)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(playerProfileId)) return;
+                var target = RaidLog.GetOrAdd(playerProfileId, playerName);
+                if (string.IsNullOrEmpty(target.Name)) target.Name = playerName;
+                RaidLog.MarkKilled(target);
             }
             catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); }
         }
