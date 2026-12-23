@@ -1,55 +1,86 @@
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using Comfort.Common;
 using EFT;
+using EFT.Ballistics;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using System;
 using System.Reflection;
 using UnityEngine;
 
 namespace ARBS
 {
-    [BepInPlugin("BIFF.ARBS", "After Raid Bullet Stats", "1.1.0")]
-    public class ARBSPlugin : BaseUnityPlugin
+    [BepInPlugin("BIFF.ARBS", "After Raid Bullet Stats", "2.0.0")]
+    public class ARBSPlugin : BasePlugin
     {
-        internal static readonly ManualLogSource Log = BepInEx.Logging.Logger.CreateLogSource("ARBS");
+        internal static ManualLogSource Logger;
 
-        HitLogWindow window;
-        KillListButtons buttons;
-        bool wasInRaid;
-        float nextScan;
-
-        void Awake()
+        public override void Load()
         {
+            Logger = Log;
             Settings.Bind(Config);
-            window = new HitLogWindow();
-            buttons = new KillListButtons(window.Show);
-            HitRecorder.Install(new Harmony("BIFF.ARBS"));
+
+            EnablePatch(new HitRecorder());
+            EnablePatch(new KillListButtons());
+
+            var behaviour = AddComponent<ARBSBehaviour>();
+            behaviour.Drawer = AddComponent<WindowDrawer>();
+            behaviour.Drawer.enabled = false;
         }
 
-        void Update()
+        static void EnablePatch(ModulePatch patch)
         {
-            bool inRaid = InRaid();
-            if (inRaid && !wasInRaid)
-            {
-                RaidLog.Clear();
-                window.Reset();
-            }
-            wasInRaid = inRaid;
-
-            if (Input.GetKeyDown(KeyCode.F9)) window.ToggleList();
-            if (window.IsOpen) HandleScaleKeys();
-
-            if (Time.unscaledTime >= nextScan)
-            {
-                nextScan = Time.unscaledTime + 0.5f;
-                try { buttons.Scan(); }
-                catch (Exception e) { Log.LogError(e.ToString()); }
-            }
+            try { patch.Enable(); }
+            catch (Exception e) { Logger.LogError("Could not enable " + patch.GetType().Name + ": " + e.Message); }
         }
+    }
 
-        void OnGUI() => window.OnGUI();
+    public class ARBSBehaviour : MonoBehaviour
+    {
+        public ARBSBehaviour(IntPtr pointer) : base(pointer) { }
+
+        internal WindowDrawer Drawer;
+        bool wasInRaid, drawerOn;
+        float nextRaidCheck;
+
+        public void Update()
+        {
+            try
+            {
+                float now = Time.unscaledTime;
+                if (now >= nextRaidCheck)
+                {
+                    nextRaidCheck = now + 0.25f;
+                    bool inRaid = InRaid();
+                    if (inRaid && !wasInRaid)
+                    {
+                        RaidLog.Clear();
+                        HitLogWindow.Instance.Reset();
+                        AmmoInfo.Warmup();       // do the one-time ammo lookups now, not on your first hit
+                    }
+                    wasInRaid = inRaid;
+                }
+
+                var window = HitLogWindow.Instance;
+                if (Input.anyKeyDown)
+                {
+                    if (Input.GetKeyDown(KeyCode.F9)) window.ToggleList();
+                    if (window.IsOpen) HandleScaleKeys();
+                }
+
+                // Unity calls OnGUI several times a frame on every enabled script, so only enable it while the window is open
+                bool wantDrawer = window.IsOpen;
+                if (Drawer != null && drawerOn != wantDrawer)
+                {
+                    drawerOn = wantDrawer;
+                    Drawer.enabled = wantDrawer;
+                }
+            }
+            catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); }
+        }
 
         // Ctrl + plus / minus resizes the window, Ctrl + 0 resets it. The new size is saved to the config.
         static void HandleScaleKeys()
@@ -72,13 +103,21 @@ namespace ARBS
 
         static bool InRaid()
         {
-            try
-            {
-                if (!Singleton<GameWorld>.Instantiated) return false;
-                var me = Singleton<GameWorld>.Instance.MainPlayer;
-                return me != null && me.HealthController != null && me.HealthController.IsAlive;
-            }
-            catch { return false; }
+            if (!Singleton<GameWorld>.Instantiated) return false;
+            var me = Singleton<GameWorld>.Instance.MainPlayer;
+            return me != null && me.HealthController != null && me.HealthController.IsAlive;
+        }
+    }
+
+    /// Draws the window. Kept separate so it can be switched off while nothing is shown.
+    public class WindowDrawer : MonoBehaviour
+    {
+        public WindowDrawer(IntPtr pointer) : base(pointer) { }
+
+        public void OnGUI()
+        {
+            try { HitLogWindow.Instance.OnGUI(); }
+            catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); HitLogWindow.Instance.Reset(); }   // close instead of erroring every frame
         }
     }
 
@@ -88,7 +127,6 @@ namespace ARBS
     {
         public static ConfigEntry<string> ButtonSide;
         public static ConfigEntry<float> ButtonOffset, ButtonSize;
-        public static ConfigEntry<bool> DebugLogging;
         public static ConfigEntry<float> UiScale;
         public static ConfigEntry<bool> UiAutoScale;
 
@@ -102,67 +140,43 @@ namespace ARBS
                 new AcceptableValueRange<float>(0.5f, 3f)));
             UiAutoScale = c.Bind("Window", "AutoScaleWithResolution", true,
                 "Grow the window with your screen resolution (1080p = 1x, 1440p = 1.33x, 4K = 2x), on top of Scale");
-            DebugLogging = c.Bind("Debug", "LogDamageFields", false, "Log the fields of the game's damage struct on the first hit (for troubleshooting after game updates)");
         }
     }
 
     // ---------- the damage hook ----------
 
-    static class HitRecorder
+    class HitRecorder : ModulePatch
     {
-        static bool fieldsLogged;
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.Method(typeof(Player), nameof(Player.ApplyDamageInfo));
 
-        public static void Install(Harmony harmony)
-        {
-            var target = AccessTools.Method(typeof(Player), "ApplyDamageInfo");
-            if (target == null)
-            {
-                ARBSPlugin.Log.LogError("ApplyDamageInfo not found");
-                return;
-            }
-            harmony.Patch(target, postfix: new HarmonyMethod(typeof(HitRecorder), nameof(Postfix)));
-            ARBSPlugin.Log.LogInfo("Kill Hit Log patched OK");
-        }
-
-        // Harmony postfix: runs after a player takes a hit. __0 is the damage struct, __1 the body part.
-        public static void Postfix(Player __instance, object __0, EBodyPart __1)
+        // Runs after any player takes a hit, bots shooting bots included, so the cheap checks come first.
+        [PatchPostfix]
+        static void Postfix(Player __instance, DamageInfo damageInfo, EBodyPart bodyPartType)
         {
             try
             {
-                if (Settings.DebugLogging.Value) LogFieldsOnce(__0);
+                if (__instance == null || damageInfo == null || __instance.IsYourPlayer) return;
 
-                var owner = Reflect.Get(__0, "Player");
-                var attacker = (Reflect.Get(owner, "iPlayer", "IPlayer") ?? owner) as Player;
-                if (attacker == null || !attacker.IsYourPlayer || __instance.IsYourPlayer) return;
+                var attacker = damageInfo.Player?.iPlayer;
+                if (attacker == null || !attacker.IsYourPlayer) return;
 
-                var target = RaidLog.GetOrAdd(__instance.ProfileId, __instance.Profile.Info.Nickname);
+                var target = RaidLog.GetOrAdd(__instance.ProfileId, __instance.Profile?.Info?.Nickname);
                 if (target.Killed) return;                       // ignore hits on a corpse
 
-                var ammoId = Reflect.Get(__0, "SourceId");
-                var weapon = Reflect.Get(__0, "Weapon");
-                float damage = Reflect.Get(__0, "Damage") is float d ? d : 0f;
-
-                target.Hits.Add(new Hit
+                string ammoId = damageInfo.SourceId;
+                RaidLog.AddHit(target, new Hit
                 {
-                    Part = __1,
-                    Damage = damage,
+                    Part = bodyPartType,
+                    Damage = damageInfo.Damage,
                     Ammo = AmmoInfo.Name(ammoId),
-                    Caliber = AmmoInfo.Caliber(ammoId, weapon)
+                    Caliber = AmmoInfo.Caliber(ammoId, damageInfo.Weapon)
                 });
 
-                if (!__instance.HealthController.IsAlive) RaidLog.MarkKilled(target);
+                var health = __instance.HealthController;
+                if (health != null && !health.IsAlive) RaidLog.MarkKilled(target);
             }
-            catch (Exception e) { ARBSPlugin.Log.LogError(e.ToString()); }
-        }
-
-        static void LogFieldsOnce(object damageStruct)
-        {
-            if (fieldsLogged || damageStruct == null) return;
-            fieldsLogged = true;
-            var log = ARBSPlugin.Log;
-            log.LogInfo("Damage struct type: " + damageStruct.GetType().FullName);
-            foreach (var f in damageStruct.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                log.LogInfo("  field " + f.Name + " : " + f.FieldType.Name);
+            catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); }
         }
     }
 }

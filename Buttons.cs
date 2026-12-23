@@ -1,64 +1,54 @@
+using EFT;
+using EFT.UI.SessionEnd;
 using HarmonyLib;
+using SPTushonka.Reflection.Patching;
 using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Reflection;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace ARBS
 {
     /// Adds a bullet button to each row of the post-raid kill list.
-    class KillListButtons
+    class KillListButtons : ModulePatch
     {
-        const string ListPath = "Session End UI/Session Result Kill List/Panel/Scroll View/Viewport/KillList";
-        const string ButtonName = "KHL_Button";
+        const string ButtonName = "ARBS_Button";
+        static Sprite sprite;
 
-        readonly Sprite sprite = BulletSprite.Create();
-        readonly Action<TargetRecord> onSelect;
+        protected override MethodBase GetTargetMethod() =>
+            AccessTools.Method(typeof(KillListVictim), nameof(KillListVictim.Show));
 
-        public KillListButtons(Action<TargetRecord> onSelect) { this.onSelect = onSelect; }
-
-        public void Scan()
+        [PatchPostfix]
+        static void Postfix(KillListVictim __instance, VictimStats victim)
         {
-            if (RaidLog.Kills.Count == 0) return;
-            var list = GameObject.Find(ListPath);
-            if (list == null) return;
-
-            var used = new HashSet<TargetRecord>();
-            int rowIndex = 0;
-
-            for (int i = 0; i < list.transform.childCount; i++)
+            try
             {
-                var row = list.transform.GetChild(i);
-                if (!row.gameObject.activeInHierarchy || !row.name.Contains("(Clone)")) continue;
+                if (__instance == null || victim == null) return;
+                var row = __instance.transform;
 
-                // match the row to a kill by player name, falling back to row order
-                string rowName = ReadText(row.Find("Player"));
-                var record = RaidLog.Kills.FirstOrDefault(k => !used.Contains(k)
-                                 && !string.IsNullOrEmpty(k.Name) && rowName.Contains(k.Name));
-                if (record == null && rowIndex < RaidLog.Kills.Count && !used.Contains(RaidLog.Kills[rowIndex]))
-                    record = RaidLog.Kills[rowIndex];
-                rowIndex++;
+                var old = row.Find(ButtonName);
+                if (old != null)
+                {
+                    old.name = ButtonName + "_old";                 
+                    UnityEngine.Object.Destroy(old.gameObject);
+                }
 
-                if (record == null) continue;
-                used.Add(record);
+                var record = RaidLog.Find(victim.ProfileId);
+                if (record == null || record.Hits.Count == 0) return;
 
-                if (row.Find(ButtonName) == null) BuildButton(row, record);
+                BuildButton(row, record);
             }
+            catch (Exception e) { ARBSPlugin.Logger.LogError(e.ToString()); }
         }
 
-        static string ReadText(Transform t)
+        static void BuildButton(Transform row, TargetRecord record)
         {
-            var label = t == null ? null : t.GetComponent("CustomTextMeshProUGUI");
-            return label == null ? "" : Traverse.Create(label).Property("text").GetValue<string>() ?? "";
-        }
+            sprite ??= BulletSprite.Create();
 
-        void BuildButton(Transform row, TargetRecord record)
-        {
-            var go = new GameObject(ButtonName, typeof(RectTransform)) { layer = row.gameObject.layer };
-            var rt = go.GetComponent<RectTransform>();
+            var go = new GameObject(ButtonName) { layer = row.gameObject.layer };
+            var rt = go.AddComponent<RectTransform>();
             rt.SetParent(row, false);
-            go.AddComponent<LayoutElement>().ignoreLayout = true;          // don't widen the row
+            go.AddComponent<LayoutElement>().ignoreLayout = true;          
 
             bool left = string.Equals(Settings.ButtonSide.Value, "Left", StringComparison.OrdinalIgnoreCase);
             float size = Mathf.Max(12f, Settings.ButtonSize.Value);
@@ -75,17 +65,22 @@ namespace ARBS
 
             var button = go.AddComponent<Button>();
             button.targetGraphic = image;
-            button.colors = new ColorBlock
+            var colors = button.colors;
+            colors.normalColor = new Color(0.85f, 0.85f, 0.85f);
+            colors.highlightedColor = Color.white;
+            colors.pressedColor = new Color(0.65f, 0.65f, 0.65f);
+            colors.selectedColor = new Color(0.85f, 0.85f, 0.85f);
+            colors.disabledColor = new Color(0.5f, 0.5f, 0.5f, 0.5f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.08f;
+            button.colors = colors;
+
+            string profileId = record.ProfileId;
+            button.onClick.AddListener((Action)(() =>
             {
-                normalColor = new Color(0.85f, 0.85f, 0.85f),
-                highlightedColor = Color.white,
-                pressedColor = new Color(0.65f, 0.65f, 0.65f),
-                selectedColor = new Color(0.85f, 0.85f, 0.85f),
-                disabledColor = new Color(0.5f, 0.5f, 0.5f, 0.5f),
-                colorMultiplier = 1f,
-                fadeDuration = 0.08f
-            };
-            button.onClick.AddListener(() => onSelect(record));
+                var r = RaidLog.Find(profileId);
+                if (r != null) HitLogWindow.Instance.Show(r);
+            }));
 
             rt.SetAsLastSibling();
         }
@@ -126,7 +121,7 @@ namespace ARBS
                     if (c.a > 0f)
                     {
                         if (y >= 36 && y <= 38 && dx <= 12f) c = groove;
-                        float side = (x - cx) / 12f;                      // light on the left, shadow on the right
+                        float side = (x - cx) / 12f;                      
                         c = side < 0
                             ? Color.Lerp(c, Color.white, Mathf.Clamp01(-side) * 0.35f)
                             : Color.Lerp(c, Color.black, Mathf.Clamp01(side) * 0.35f);
@@ -137,7 +132,10 @@ namespace ARBS
 
             tex.SetPixels(pixels);
             tex.Apply();
-            return Sprite.Create(tex, new Rect(0, 0, W, H), new Vector2(0.5f, 0.5f), 100f);
+            tex.hideFlags = HideFlags.HideAndDontSave;                   
+            var s = Sprite.Create(tex, new Rect(0, 0, W, H), new Vector2(0.5f, 0.5f), 100f);
+            s.hideFlags = HideFlags.HideAndDontSave;
+            return s;
         }
     }
 }

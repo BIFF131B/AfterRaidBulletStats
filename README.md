@@ -1,9 +1,7 @@
 \# After Raid Bullet Stats
 
 
-
 An SPT client mod that shows what you hit each target with: body part, damage, and ammo for every hit, with a bullet button on each kill in the post-raid kill list.
-
 
 
 \## Features
@@ -17,18 +15,14 @@ An SPT client mod that shows what you hit each target with: body part, damage, a
 \- Scalable window: grows with your resolution, and Ctrl + plus/minus resizes it (Ctrl + 0 resets). Set `Window > Scale` in the config to keep a size
 
 
-
 \## Requirements
 
-\- SPT 4.1.6
-
+\- SPT 5.0 (for SPT 4.1.7, use version 1.1)
 
 
 \## Install
 
 Extract the zip into your SPT folder so the DLL ends up at `BepInEx/plugins/AfterRaidBulletStats.dll`.
-
-
 
 \## License
 
